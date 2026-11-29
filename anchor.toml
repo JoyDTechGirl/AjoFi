@@ -3,7 +3,7 @@ seeds = true
 skip-lint = false
 
 [programs.devnet]
-ajofi = "Aj0F111111111111111111111111111111111111111"
+ajofi = "4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw"
 
 [provider]
 cluster = "Devnet"

@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 use anchor_lang::system_program;
 
-declare_id!("Aj0F111111111111111111111111111111111111111");
+declare_id!("4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw");
 
 #[program]
 pub mod ajofi {

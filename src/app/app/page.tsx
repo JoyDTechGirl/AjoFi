@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useWallet } from "@/components/WalletProvider";
 import { GroupsEmptyState } from "@/components/GroupsEmptyState";
+import { createGroupOnChain } from "@/lib/anchor";
 import { supabase } from "@/lib/supabase";
 
 export default function Dashboard() {
@@ -96,17 +97,11 @@ export default function Dashboard() {
     if (!Number.isFinite(amount) || amount <= 0) { setStatus("Enter a contribution amount greater than 0 SOL."); return; }
     if (!Number.isInteger(maxMembers) || maxMembers < 2 || maxMembers > 20) { setStatus("Choose between 2 and 20 members."); return; }
     if (!["Daily", "Weekly", "Monthly"].includes(frequency)) { setStatus("Choose a contribution frequency."); return; }
-    const client = supabase;
-    if (!client) {
-      setStatus("Group creation is unavailable right now.");
-      return;
-    }
-
     const groupValues = {
       name,
       description: description || null,
-      contribution_amount: amount,
       amount,
+      contribution_amount: amount,
       frequency,
       max_members: maxMembers,
       creator_wallet: wallet.publicKey.toString(),
@@ -117,12 +112,14 @@ export default function Dashboard() {
     setIsCreating(true);
     try {
       console.log("Ajo group values before Supabase insert:", groupValues);
-      const { error } = await client.from("groups").insert(groupValues);
-      if (error) {
-        console.error("Could not create Ajo group in Supabase.", error);
-        setStatus("Could not create group. Please try again.");
-        return;
-      }
+      await createGroupOnChain({
+        name,
+        description: description || null,
+        amount,
+        maxMembers,
+        frequency,
+        creatorWallet: wallet.publicKey.toString(),
+      });
 
       setPreview({ name, amount, maxMembers, frequency, description });
       setToastMessage("Group created!");
