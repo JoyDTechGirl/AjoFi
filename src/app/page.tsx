@@ -6,13 +6,16 @@ import Link from "next/link";
 import Image from "next/image";
 import { ConnectWallet } from "@/components/ConnectWallet";
 import { AjoAgent } from "@/components/AjoAgent";
+import { GroupsEmptyState } from "@/components/GroupsEmptyState";
+import { queryGroupsWithAmountFallback } from "@/lib/groupQuery";
 import { supabase } from "@/lib/supabase";
 
 type Group = {
   id: string;
   name: string;
-  amount: number | string;
-  member_count: number;
+  amount?: number | string | null;
+  contribution_amount?: number | string | null;
+  member_count?: number | null;
   max_members: number;
   status: string;
   created_at: string;
@@ -28,12 +31,32 @@ type NetworkPoint = {
 
 const RPC = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || "https://api.devnet.solana.com";
 const cities: NetworkPoint[] = [
-  { x: 0.49, y: 0.48, vx: 0.00011, vy: -0.00008, label: "Lagos" },
-  { x: 0.26, y: 0.25, vx: -0.00008, vy: 0.00009, label: "London" },
-  { x: 0.36, y: 0.60, vx: 0.0001, vy: 0.00007, label: "Accra" },
-  { x: 0.75, y: 0.62, vx: -0.00009, vy: -0.00008, label: "Nairobi" },
-  { x: 0.17, y: 0.43, vx: 0.00007, vy: -0.0001, label: "New York" },
+  { x: 0.50, y: 0.52, vx: 0.00002, vy: -0.000015, label: "Lagos" },
+  { x: 0.22, y: 0.32, vx: -0.000015, vy: 0.00002, label: "New York" },
+  { x: 0.60, y: 0.59, vx: 0.000018, vy: -0.000018, label: "Nairobi" },
+  { x: 0.45, y: 0.28, vx: -0.000016, vy: 0.000014, label: "London" },
+  { x: 0.69, y: 0.44, vx: 0.000018, vy: 0.000016, label: "Mumbai" },
+  { x: 0.32, y: 0.70, vx: -0.000018, vy: -0.000016, label: "Sao Paulo" },
+  { x: 0.19, y: 0.22, vx: 0.000014, vy: 0.000018, label: "Toronto" },
+  { x: 0.52, y: 0.26, vx: 0.000015, vy: -0.000014, label: "Berlin" },
+  { x: 0.62, y: 0.40, vx: -0.000014, vy: 0.000018, label: "Dubai" },
+  { x: 0.83, y: 0.54, vx: -0.000018, vy: 0.000014, label: "Manila" },
+  { x: 0.45, y: 0.58, vx: 0.000014, vy: -0.000018, label: "Accra" },
 ];
+
+const cityLabelOffsets: Record<string, { x: number; y: number; align: CanvasTextAlign }> = {
+  "New York": { x: -9, y: -10, align: "right" },
+  Toronto: { x: -9, y: 12, align: "right" },
+  London: { x: -9, y: -10, align: "right" },
+  Berlin: { x: 9, y: 11, align: "left" },
+  Lagos: { x: 10, y: -9, align: "left" },
+  Accra: { x: -10, y: 14, align: "right" },
+  Nairobi: { x: 9, y: 12, align: "left" },
+  Mumbai: { x: 10, y: 12, align: "left" },
+  Dubai: { x: -9, y: -10, align: "right" },
+  "Sao Paulo": { x: -9, y: 12, align: "right" },
+  Manila: { x: 9, y: 12, align: "left" },
+};
 
 function fraction(value: number) {
   return value - Math.floor(value);
@@ -54,8 +77,8 @@ function NetworkCanvas() {
         return {
           x: 0.045 + fraction(seed * 0.61803398875) * 0.91,
           y: 0.045 + fraction(seed * 0.7548776662) * 0.91,
-          vx: (Math.sin(seed * 14.13) * 0.00032) || 0.00016,
-          vy: (Math.cos(seed * 9.71) * 0.00032) || -0.00016,
+          vx: (Math.sin(seed * 14.13) * 0.00008) || 0.00004,
+          vy: (Math.cos(seed * 9.71) * 0.00008) || -0.00004,
         };
       }),
     ];
@@ -73,7 +96,7 @@ function NetworkCanvas() {
       canvas.width = Math.round(width * scale);
       canvas.height = Math.round(height * scale);
       context.setTransform(scale, 0, 0, scale, 0, 0);
-      if (reducedMotion) draw(false);
+      if (reducedMotion) draw(0, false);
     };
 
     const onPointerMove = (event: PointerEvent) => {
@@ -85,17 +108,31 @@ function NetworkCanvas() {
     };
     const onPointerLeave = () => { pointer = null; };
 
-    const draw = (movePoints = true) => {
+    const draw = (timestamp = 0, movePoints = true) => {
       if (movePoints) {
+        const rotation = 0.000018;
+        const cos = Math.cos(rotation);
+        const sin = Math.sin(rotation);
         points.forEach(point => {
-          point.x += point.vx;
-          point.y += point.vy;
+          const x = point.x - 0.5;
+          const y = point.y - 0.5;
+          point.x = 0.5 + x * cos - y * sin + point.vx;
+          point.y = 0.5 + x * sin + y * cos + point.vy;
           if (point.x < 0.035 || point.x > 0.965) point.vx *= -1;
           if (point.y < 0.035 || point.y > 0.965) point.vy *= -1;
         });
       }
 
       context.clearRect(0, 0, width, height);
+      context.strokeStyle = "rgba(255,255,255,.07)";
+      context.lineWidth = 0.7;
+      context.beginPath();
+      context.ellipse(width / 2, height / 2, width * 0.43, height * 0.32, -0.12, 0, Math.PI * 2);
+      context.stroke();
+      context.beginPath();
+      context.ellipse(width / 2, height / 2, width * 0.21, height * 0.43, -0.12, 0, Math.PI * 2);
+      context.stroke();
+
       const maxLinkDistance = 0.23;
       const lagos = points[0];
 
@@ -126,32 +163,36 @@ function NetworkCanvas() {
         });
       });
 
-      points.slice(1, 5).forEach(point => {
+      points.slice(1, cities.length).forEach(point => {
         context.beginPath();
         context.moveTo(lagos.x * width, lagos.y * height);
         context.lineTo(point.x * width, point.y * height);
-        context.strokeStyle = "rgba(153,69,255,0.35)";
-        context.lineWidth = 1;
+        context.strokeStyle = "rgba(153,69,255,0.24)";
+        context.lineWidth = 0.8;
         context.stroke();
       });
 
       points.forEach((point, index) => {
         const nearPointer = pointer && Math.hypot(point.x - pointer.x, point.y - pointer.y) < 0.2;
-        const radius = point.label === "Lagos" ? 7 : point.label ? 4.5 : 2 + (index % 3) * 0.35;
+        const pulse = 0.78 + 0.22 * Math.sin(timestamp * 0.002 + index * 0.7);
+        const radius = (point.label === "Lagos" ? 6 : point.label ? 3.5 : 1.5 + (index % 3) * 0.3) * pulse;
         context.beginPath();
         context.arc(point.x * width, point.y * height, radius, 0, Math.PI * 2);
         context.fillStyle = nearPointer || point.label === "Lagos"
           ? "#9945FF"
-          : index % 3 === 0 ? "#14F195" : "#F7F3EC";
+          : point.label || index % 3 === 0 ? "#14F195" : "#F7F3EC";
+        context.shadowBlur = point.label ? 10 * pulse : 0;
+        context.shadowColor = "#14F195";
         context.fill();
+        context.shadowBlur = 0;
 
         if (point.label) {
-          context.font = "600 12px Sora, sans-serif";
+          const labelOffset = cityLabelOffsets[point.label];
+          context.font = "600 10px Sora, sans-serif";
           context.textBaseline = "middle";
-          context.fillStyle = "#F7F3EC";
-          const labelOffset = point.label === "New York" ? -12 : 12;
-          context.textAlign = point.label === "New York" ? "right" : "left";
-          context.fillText(point.label, point.x * width + labelOffset, point.y * height - 12);
+          context.fillStyle = "#F7F7F8";
+          context.textAlign = labelOffset.align;
+          context.fillText(point.label, point.x * width + labelOffset.x, point.y * height + labelOffset.y);
         }
       });
 
@@ -173,7 +214,7 @@ function NetworkCanvas() {
         context.fill();
       }
 
-      if (!reducedMotion) frame = window.requestAnimationFrame(() => draw());
+      if (!reducedMotion) frame = window.requestAnimationFrame(time => draw(time));
     };
 
     const observer = new ResizeObserver(resize);
@@ -181,7 +222,7 @@ function NetworkCanvas() {
     canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerleave", onPointerLeave);
     resize();
-    if (!reducedMotion) frame = window.requestAnimationFrame(() => draw());
+    if (!reducedMotion) frame = window.requestAnimationFrame(time => draw(time));
 
     return () => {
       observer.disconnect();
@@ -191,7 +232,7 @@ function NetworkCanvas() {
     };
   }, []);
 
-  return <canvas ref={canvasRef} className="network-canvas" aria-label="Animated network connecting Lagos, London, Accra, Nairobi, and New York" />;
+  return <canvas ref={canvasRef} className="network-canvas" aria-label="Animated Solana network connecting Lagos, New York, Nairobi, London, Mumbai, Sao Paulo, Toronto, Berlin, Dubai, Manila, and Accra" />;
 }
 
 function formatGroupDate(value: string) {
@@ -256,9 +297,9 @@ function CountUpTransactions() {
 
 export default function Home() {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
   const [groupsLoading, setGroupsLoading] = useState(Boolean(supabase));
-  const [groupError, setGroupError] = useState(supabase ? "" : "Connect Supabase to load live groups and member counts.");
 
   useEffect(() => {
     const client = supabase;
@@ -267,15 +308,22 @@ export default function Home() {
 
     const loadGroups = async () => {
       try {
-        const { data, error } = await client
-          .from("groups")
-          .select("id,name,amount,member_count,max_members,status,created_at")
-          .order("created_at", { ascending: false });
+        const { data, error } = await queryGroupsWithAmountFallback(
+          columns => client.from("groups").select(columns).order("created_at", { ascending: false }).overrideTypes<Group[], { merge: false }>(),
+          "id,name,max_members,status,created_at",
+        );
         if (!active) return;
-        if (error) setGroupError(`Could not load groups: ${error.message}`);
-        else setGroups(data || []);
-      } catch {
-        if (active) setGroupError("Could not load groups. Check your Supabase connection.");
+        if (error) {
+          console.error("Could not load landing-page groups.", error);
+          setGroups([]);
+          return;
+        }
+        setGroups(data || []);
+      } catch (error) {
+        if (active) {
+          console.error("Could not load landing-page groups.", error);
+          setGroups([]);
+        }
       } finally {
         if (active) setGroupsLoading(false);
       }
@@ -286,20 +334,27 @@ export default function Home() {
   }, []);
 
   const membersTotal = groups.reduce((total, group) => total + Number(group.member_count || 0), 0);
+  const scrollToSection = (sectionId: string) => {
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth" });
+    setMenuOpen(false);
+  };
 
   return <div className="solana-landing">
     <header className="solana-header">
       <Link href="/" className="solana-brand" aria-label="AjoFi home">
         <Image src="/logo.svg" width={144} height={49} alt="AjoFi" className="solana-logo-image" priority />
       </Link>
-      <nav className={`solana-nav${menuOpen ? " is-open" : ""}`} aria-label="Main navigation">
-        <a href="#how" onClick={() => setMenuOpen(false)}>How it works</a>
-        <a href="#groups" onClick={() => setMenuOpen(false)}>Community circles</a>
-        <a href="#faq" onClick={() => setMenuOpen(false)}>FAQ</a>
+      <nav className={`solana-nav${menuOpen ? " is-open" : ""}`} id="landing-nav" aria-label="Main navigation">
+        <a href="#how-it-works" onClick={event => { event.preventDefault(); scrollToSection("how-it-works"); }}>How it works</a>
+        <a href="#community" onClick={event => { event.preventDefault(); scrollToSection("community"); }}>Community circle</a>
+        <a href="#faq" onClick={event => { event.preventDefault(); scrollToSection("faq"); }}>FAQ</a>
       </nav>
       <div className="solana-header-actions">
         <ConnectWallet compact />
-        <button className="solana-menu" type="button" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>Menu</button>
+        <button className="solana-menu" type="button" aria-controls="landing-nav" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>
+          <span className="solana-menu-icon" aria-hidden="true"><span /><span /><span /></span>
+          <span>Menu</span>
+        </button>
       </div>
     </header>
 
@@ -311,7 +366,7 @@ export default function Home() {
           <p>Your community saves together. AjoFi is designed to make contributions verifiable and payout order accountable on Solana.</p>
           <div className="solana-hero-actions">
             <Link href="/app" className="solana-button solana-button-primary">Create an Ajo Group</Link>
-            <a href="#groups" className="solana-button solana-button-outline">Explore Groups</a>
+            <a href="#community" className="solana-button solana-button-outline" onClick={event => { event.preventDefault(); scrollToSection("community"); }}>Explore Groups</a>
           </div>
           <div className="solana-proof-line">
             <span>Built on Solana. Powered by community.</span>
@@ -321,11 +376,11 @@ export default function Home() {
         </div>
         <div className="solana-network">
           <div className="network-canvas-frame"><NetworkCanvas /></div>
-          <p>From Lagos to London, your savings community travels with you.</p>
+          <p>Save across globe</p>
         </div>
       </section>
 
-      <section className="solana-section solana-how" id="how">
+      <section className="solana-section solana-how" id="how-it-works">
         <div className="solana-section-heading">
           <div className="solana-eyebrow">HOW IT WORKS</div>
           <h2>A simple circle.</h2>
@@ -337,7 +392,7 @@ export default function Home() {
         </ol>
       </section>
 
-      <section className="solana-section solana-groups" id="groups">
+      <section className="solana-section solana-groups" id="community">
         <div className="solana-section-heading solana-groups-heading">
           <div><div className="solana-eyebrow">COMMUNITY CIRCLES</div><h2>Find your people.</h2></div>
           <Link href="/app/groups" className="solana-small-link">Explore all groups</Link>
@@ -348,14 +403,14 @@ export default function Home() {
             <span className="solana-skeleton solana-skeleton-amount" />
             <span className="solana-skeleton solana-skeleton-members" />
             <span className="solana-skeleton solana-skeleton-action" />
-          </div>) : groupError ? <p className="solana-group-message" role="status">{groupError}</p> : groups.length ? groups.map(group => <article className="solana-group-row" key={group.id}>
+          </div>) : groups.length ? groups.map(group => <article className="solana-group-row" key={group.id}>
             <div className="solana-group-name"><h3>{group.name}</h3><span>{group.status} · Started {formatGroupDate(group.created_at)}</span></div>
-            <div className="solana-group-stat"><strong>{Number(group.amount).toLocaleString("en-NG")} SOL</strong><span>Contribution</span></div>
+            <div className="solana-group-stat"><strong>{Number(group.amount || group.contribution_amount || 0).toLocaleString("en-NG")} SOL</strong><span>Contribution</span></div>
             <div className="solana-group-stat"><strong>{group.member_count}/{group.max_members}</strong><span>Members</span></div>
             <Link href={`/app/groups/${group.id}`} className="solana-join-link">Join group</Link>
-          </article>) : <div className="solana-group-message"><p>No groups yet. Start the first circle.</p><Link href="/app" className="solana-small-link">Create a group</Link></div>}
+          </article>) : <GroupsEmptyState variant="landing" />}
         </div>
-        {!groupsLoading && !groupError && groups.length > 0 && <div className="solana-live-stats" aria-label="Live group statistics">
+        {!groupsLoading && groups.length > 0 && <div className="solana-live-stats" aria-label="Live group statistics">
           <span>{groups.length} groups live on Devnet</span>
           <span>{membersTotal} members across these groups</span>
         </div>}
@@ -364,9 +419,45 @@ export default function Home() {
       <section className="solana-section solana-faq" id="faq">
         <div className="solana-section-heading"><div className="solana-eyebrow">GOOD TO KNOW</div><h2>Questions, answered.</h2></div>
         <div className="solana-faq-list">
-          <details><summary><span>What is Ajo?</span><b aria-hidden="true">+</b></summary><p>Ajo is a community savings system where members contribute regularly and take turns receiving the pooled money.</p></details>
-          <details><summary><span>Are contributions private?</span><b aria-hidden="true">+</b></summary><p>Wallet balances are only shown to their owner. Solana transactions and contribution amounts are public and independently verifiable.</p></details>
-          <details><summary><span>Can I join from another country?</span><b aria-hidden="true">+</b></summary><p>Yes. AjoFi is designed for communities across borders. A compatible wallet and access to Solana Devnet are needed for this demo.</p></details>
+          {[
+            {
+              question: "What is Ajo?",
+              answer: "Ajo is a community savings system where members contribute regularly and take turns receiving the pooled money.",
+            },
+            {
+              question: "Are contributions private?",
+              answer: "Wallet balances are only shown to their owner. Solana transactions and contribution amounts are public and independently verifiable.",
+            },
+            {
+              question: "Can I join from another country?",
+              answer: "Yes. AjoFi is designed for communities across borders. A compatible wallet and access to Solana Devnet are needed for this demo.",
+            },
+          ].map(({ question, answer }, index) => {
+            const isOpen = openFaqIndex === index;
+            const answerId = `faq-answer-${index}`;
+
+            return (
+              <div className="solana-faq-item" key={question}>
+                <button
+                  className="solana-faq-question"
+                  type="button"
+                  aria-expanded={isOpen}
+                  aria-controls={answerId}
+                  onClick={() => setOpenFaqIndex(current => current === index ? null : index)}
+                >
+                  <span>{question}</span>
+                  <b className={isOpen ? "is-open" : ""} aria-hidden="true">+</b>
+                </button>
+                <div
+                  className={`solana-faq-answer${isOpen ? " is-open" : ""}`}
+                  id={answerId}
+                  aria-hidden={!isOpen}
+                >
+                  <div className="solana-faq-answer-inner"><p>{answer}</p></div>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 

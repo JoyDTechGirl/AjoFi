@@ -1,21 +1,14 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import {
+  ConnectionProvider,
+  WalletProvider as AdapterWalletProvider,
+  useWallet as useAdapterWallet,
+} from "@solana/wallet-adapter-react";
+import { WalletModalProvider } from "@solana/wallet-adapter-react-ui";
 import { Connection, PublicKey } from "@solana/web3.js";
-
-type PhantomProvider = {
-  isPhantom?: boolean;
-  publicKey?: PublicKey;
-  connect: (opts?: { onlyIfTrusted?: boolean }) => Promise<{ publicKey: PublicKey }>;
-  disconnect: () => Promise<void>;
-  on: (event: string, callback: (publicKey?: PublicKey) => void) => void;
-};
-
-declare global {
-  interface Window {
-    solana?: PhantomProvider;
-  }
-}
 
 type WalletContextValue = {
   publicKey: PublicKey | null;
@@ -29,64 +22,50 @@ type WalletContextValue = {
 const WalletContext = createContext<WalletContextValue | null>(null);
 const RPC = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || "https://api.devnet.solana.com";
 
-export function WalletProvider({ children }: { children: React.ReactNode }) {
-  const [provider, setProvider] = useState<PhantomProvider | null>(null);
-  const [publicKey, setPublicKey] = useState<PublicKey | null>(null);
-  const [connecting, setConnecting] = useState(false);
-  const [balance, setBalance] = useState<number | null>(null);
+function WalletStateProvider({ children }: { children: ReactNode }) {
+  const { publicKey, connected, connecting, connect, disconnect } = useAdapterWallet();
+  const [balance, setBalance] = useState<{ address: string; sol: number } | null>(null);
 
   useEffect(() => {
-    const phantom = window.solana?.isPhantom ? window.solana : null;
-    setProvider(phantom);
-    if (phantom) {
-      phantom.connect({ onlyIfTrusted: true }).then((response) => {
-        setPublicKey(response.publicKey);
-      }).catch(() => undefined);
-      phantom.on("accountChanged", (key) => setPublicKey(key || null));
-    }
-  }, []);
+    if (!publicKey) return;
 
-  useEffect(() => {
-    if (!publicKey) {
-      setBalance(null);
-      return;
-    }
+    let active = true;
     // Privacy: balance visible only to owner.
     const connection = new Connection(RPC, "confirmed");
     connection.getBalance(publicKey).then((lamports) => {
-      setBalance(Number(lamports) / 1e9);
-    }).catch(() => setBalance(null));
+      if (active) setBalance({ address: publicKey.toBase58(), sol: Number(lamports) / 1e9 });
+    }).catch(() => {
+      if (active) setBalance(null);
+    });
+
+    return () => { active = false; };
   }, [publicKey]);
 
-  const connect = async () => {
-    if (!provider) {
-      window.open("https://phantom.app/", "_blank", "noopener,noreferrer");
-      return;
-    }
-    setConnecting(true);
-    try {
-      const response = await provider.connect();
-      setPublicKey(response.publicKey);
-    } finally {
-      setConnecting(false);
-    }
-  };
-
-  const disconnect = async () => {
-    await provider?.disconnect();
-    setPublicKey(null);
-  };
-
+  const currentBalance = publicKey && balance?.address === publicKey.toBase58() ? balance.sol : null;
   const value = useMemo(() => ({
     publicKey,
-    connected: Boolean(publicKey),
+    connected,
     connecting,
-    balance,
+    balance: currentBalance,
     connect,
     disconnect,
-  }), [publicKey, connecting, balance, provider]);
+  }), [publicKey, connected, connecting, currentBalance, connect, disconnect]);
 
   return <WalletContext.Provider value={value}>{children}</WalletContext.Provider>;
+}
+
+export function WalletProvider({ children }: { children: ReactNode }) {
+  const wallets = useMemo(() => [], []);
+
+  return (
+    <ConnectionProvider endpoint={RPC}>
+      <AdapterWalletProvider wallets={wallets} autoConnect>
+        <WalletModalProvider>
+          <WalletStateProvider>{children}</WalletStateProvider>
+        </WalletModalProvider>
+      </AdapterWalletProvider>
+    </ConnectionProvider>
+  );
 }
 
 export function useWallet() {
